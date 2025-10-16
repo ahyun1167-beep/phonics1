@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>3학년 맞춤 파닉스 퀴즈</title>
+    <!-- Tailwind CDN (for simple styling without build step) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React + ReactDOM via CDN -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel to allow JSX in browser (good enough for GitHub Pages demo) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+      html, body { height: 100%; background: #eef2ff; }
+      /* iOS tap highlight less visible */
+      * { -webkit-tap-highlight-color: rgba(0,0,0,0.08); }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+      const { useState, useEffect } = React;
+
+      // ---------- 음성 선택 (미국식 우선) ----------
+      function useUSVoice() {
+        const [voice, setVoice] = useState(null);
+
+        useEffect(() => {
+          const loadVoices = () => {
+            const voices = window.speechSynthesis.getVoices();
+            const us = voices.find(v => (v.lang || '').toLowerCase() === 'en-us')
+              || voices.find(v => (v.lang || '').toLowerCase().startsWith('en'))
+              || null;
+            setVoice(us || null);
+          };
+          loadVoices();
+          window.speechSynthesis.onvoiceschanged = loadVoices;
+          return () => { window.speechSynthesis.onvoiceschanged = null; };
+        }, []);
+
+        return voice;
+      }
+
+      function speak(text, voice, rate = 0.95, onend, volume = 1) {
+        // 현재 발화 중지
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        if (voice) u.voice = voice;
+        u.lang = (voice && voice.lang) || 'en-US';
+        u.rate = rate;
+        u.volume = volume; // iOS 초기 언락용
+        if (onend) u.onend = onend;
+        window.speechSynthesis.speak(u);
+      }
+
+      // ---------- 데이터 풀 ----------
+      const LETTERS = "abcdefghijklmnopqrstuvwxyz".split("");
+      const LETTERS_UP = LETTERS.map(l => l.toUpperCase());
+      const CVC_ONSETS = ["b","c","d","f","g","h","j","k","l","m","n","p","r","s","t","v","w","y","z"];
+      const CVC_VOWELS = ["a","e","i","o","u"];
+      const CVC_CODAS = ["b","d","g","m","n","p","t"];
+
+      function randomChoice(arr, except) {
+        const filtered = (typeof except !== "undefined") ? arr.filter(x => x !== except) : arr;
+        return filtered[Math.floor(Math.random() * filtered.length)];
+      }
+
+      // ---------- 문제 생성기 ----------
+      function makeLetterSoundQuestion(stage) {
+        const letter = randomChoice(LETTERS);
+        const opts = [letter, randomChoice(LETTERS, letter), randomChoice(LETTERS, letter)]
+          .sort(() => Math.random() - 0.5)
+          .map(k => ({ key: k, label: k.toUpperCase() + " / " + k }));
+        return {
+          id: (crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + Math.random()).toString(36),
+          level: 1, stage,
+          prompt: "알파벳 소리를 듣고 알맞은 글자를 고르세요.",
+          speakText: letter,
+          correct: letter,
+          options: opts,
+          explainKorean: "이 소리는 '" + letter.toUpperCase() + "'의 기본 음가예요. 입모양과 혀의 위치를 생각하며 다시 들어봐요.",
+          explainSpeak: "This is the sound of the letter " + letter.toUpperCase() + ", as in " + letter.toUpperCase() + ".",
+        };
+      }
+
+      function makeCaseMatchQuestion(stage) {
+        const lower = randomChoice(LETTERS);
+        const upper = lower.toUpperCase();
+        const opts = [upper, randomChoice(LETTERS_UP, upper), randomChoice(LETTERS_UP, upper)]
+          .sort(() => Math.random() - 0.5)
+          .map(k => ({ key: k, label: k }));
+        return {
+          id: (crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + Math.random()).toString(36),
+          level: 1, stage,
+          prompt: "다음 소문자 '" + lower + "'와 짝이 되는 대문자를 고르세요.",
+          speakText: lower,
+          correct: upper,
+          options: opts,
+          explainKorean: "소문자 '" + lower + "'의 대문자는 '" + upper + "'예요. 모양을 비교해 보세요.",
+          explainSpeak: "Lowercase " + lower + ", uppercase " + upper + ".",
+        };
+      }
+
+      function makeInitialSoundQuestion(stage) {
+        const onset = randomChoice(CVC_ONSETS);
+        const vowel = randomChoice(CVC_VOWELS);
+        const coda = randomChoice(CVC_CODAS);
+        const word = onset + vowel + coda;
+        const correct = onset;
+        const opts = [correct, randomChoice(LETTERS, correct), randomChoice(LETTERS, correct), randomChoice(LETTERS, correct)]
+          .map(x => x.toLowerCase())
+          .sort(() => Math.random() - 0.5)
+          .map(k => ({ key: k, label: k.toUpperCase() }));
+        return {
+          id: (crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + Math.random()).toString(36),
+          level: 2, stage,
+          prompt: "단어를 듣고 첫 소리에 해당하는 알파벳을 고르세요.",
+          speakText: word,
+          correct,
+          options: opts,
+          explainKorean: "단어 '" + word + "'의 첫 소리는 '" + correct.toUpperCase() + "'예요. 입 모양을 가볍게 붙이고 소리를 내 보세요.",
+          explainSpeak: word + ". The first sound is " + correct + ", as in " + correct + ".",
+        };
+      }
+
+      function makeSameSoundQuestion(stage) {
+        const base = randomChoice(["b","d","p","t","m","n","f","v","s","z"]);
+        const distractors = [randomChoice(LETTERS, base), randomChoice(LETTERS, base)];
+        const opts = [base, ...distractors]
+          .sort(() => Math.random() - 0.5)
+          .map(k => ({ key: k, label: k.toUpperCase() + " / " + k }));
+        return {
+          id: (crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + Math.random()).toString(36),
+          level: 2, stage,
+          prompt: "같은 소리를 내는 알파벳을 고르세요.",
+          speakText: base,
+          correct: base,
+          options: opts,
+          explainKorean: "목이나 입술의 떨림을 느껴 보세요. '" + base.toUpperCase() + "' 소리와 같은 글자를 선택해요.",
+          explainSpeak: "Listen for the " + base + " sound.",
+        };
+      }
+
+      function makeCVCSpellingQuestion(stage) {
+        const onset = randomChoice(CVC_ONSETS);
+        const vowel = randomChoice(CVC_VOWELS);
+        const coda = randomChoice(CVC_CODAS);
+        const word = onset + vowel + coda;
+        const options = new Set();
+        options.add(word);
+        while (options.size < 4) {
+          options.add(randomChoice(CVC_ONSETS) + randomChoice(CVC_VOWELS) + randomChoice(CVC_CODAS));
+        }
+        const opts = Array.from(options).sort(() => Math.random() - 0.5).map(w => ({ key: w, label: w.toUpperCase() }));
+        return {
+          id: (crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + Math.random()).toString(36),
+          level: 3, stage,
+          prompt: "들을 단어의 철자를 고르세요.",
+          speakText: word,
+          correct: word,
+          options: opts,
+          explainKorean: "소리를 천천히 합쳐 보세요: " + onset + "-" + vowel + "-" + coda + ".",
+          explainSpeak: word + ". Blend the sounds: " + onset + ", " + vowel + ", " + coda + ".",
+        };
+      }
+
+      function makeCVCMissingLetterQuestion(stage) {
+        const onset = randomChoice(CVC_ONSETS);
+        const vowel = randomChoice(CVC_VOWELS);
+        const coda = randomChoice(CVC_CODAS);
+        const holeIndex = Math.floor(Math.random() * 3);
+        const parts = [onset, vowel, coda];
+        const answer = parts[holeIndex];
+        const promptWord = parts.map((p, i) => (i === holeIndex ? "_" : p)).join("");
+        const pool = holeIndex === 1 ? CVC_VOWELS : LETTERS;
+        const opts = [answer, randomChoice(pool, answer), randomChoice(pool, answer), randomChoice(pool, answer)]
+          .map(x => x.toLowerCase())
+          .sort(() => Math.random() - 0.5)
+          .map(k => ({ key: k, label: k.toUpperCase() }));
+        return {
+          id: (crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + Math.random()).toString(36),
+          level: 3, stage,
+          prompt: "빈칸에 들어갈 알파벳을 고르세요: " + promptWord.toUpperCase(),
+          speakText: onset + vowel + coda,
+          correct: answer,
+          options: opts,
+          explainKorean: "천천히 소리를 합치며 빈칸에 들어갈 소리를 찾아봐요.",
+          explainSpeak: "Listen to the word and find the missing letter. Blend the sounds.",
+        };
+      }
+
+      // ---------- 세트 구성 ----------
+      function buildQuestions(total, level) {
+        const perStage = Math.floor(total / 5);
+        let remainder = total % 5;
+        const result = [];
+
+        const makers = {
+          1: [
+            () => makeLetterSoundQuestion(1),
+            () => makeCaseMatchQuestion(1),
+            () => makeLetterSoundQuestion(2),
+            () => makeCaseMatchQuestion(2),
+            () => makeLetterSoundQuestion(3),
+            () => makeCaseMatchQuestion(3),
+            () => makeLetterSoundQuestion(4),
+            () => makeCaseMatchQuestion(4),
+            () => makeLetterSoundQuestion(5),
+            () => makeCaseMatchQuestion(5),
+          ],
+          2: [
+            () => makeInitialSoundQuestion(1),
+            () => makeSameSoundQuestion(1),
+            () => makeInitialSoundQuestion(2),
+            () => makeSameSoundQuestion(2),
+            () => makeInitialSoundQuestion(3),
+            () => makeSameSoundQuestion(3),
+            () => makeInitialSoundQuestion(4),
+            () => makeSameSoundQuestion(4),
+            () => makeInitialSoundQuestion(5),
+            () => makeSameSoundQuestion(5),
+          ],
+          3: [
+            () => makeCVCSpellingQuestion(1),
+            () => makeCVCMissingLetterQuestion(1),
+            () => makeCVCSpellingQuestion(2),
+            () => makeCVCMissingLetterQuestion(2),
+            () => makeCVCSpellingQuestion(3),
+            () => makeCVCMissingLetterQuestion(3),
+            () => makeCVCSpellingQuestion(4),
+            () => makeCVCMissingLetterQuestion(4),
+            () => makeCVCSpellingQuestion(5),
+            () => makeCVCMissingLetterQuestion(5),
+          ],
+        };
+
+        const stageCounts = Array.from({ length: 5 }, (_, i) => perStage + (i < remainder ? 1 : 0));
+
+        for (let s = 1; s <= 5; s++) {
+          const needed = stageCounts[s - 1];
+          for (let i = 0; i < needed; i++) {
+            const pair = makers[level].filter(fn => fn().stage === s);
+            const pick = pair[i % pair.length];
+            result.push(pick());
+          }
+        }
+        return result;
+      }
+
+      // ---------- 메인 ----------
+      function App() {
+        const usVoice = useUSVoice();
+
+        const [level, setLevel] = useState(1);
+        const [totalQ, setTotalQ] = useState(10);
+        const [started, setStarted] = useState(false);
+        const [questions, setQuestions] = useState([]);
+        const [idx, setIdx] = useState(0);
+        const [selected, setSelected] = useState(null);
+        const [isCorrect, setIsCorrect] = useState(null);
+        const [mustListen, setMustListen] = useState(false);
+        const [stage, setStage] = useState(1);
+        const [score, setScore] = useState(0);
+
+        const current = questions[idx];
+
+        const start = () => {
+          const qs = buildQuestions(totalQ, level);
+          setQuestions(qs);
+          setStarted(true);
+          setIdx(0);
+          setSelected(null);
+          setIsCorrect(null);
+          setMustListen(false);
+          setScore(0);
+          setStage(1);
+          // iOS/모바일 TTS 초기 언락(무음 한 번 발화)
+          speak(".", usVoice, 1, undefined, 0);
+          setTimeout(() => { if (qs[0] && qs[0].speakText) speak(qs[0].speakText, usVoice); }, 200);
+        };
+
+        const playPrompt = () => {
+          if (current && current.speakText) speak(current.speakText, usVoice);
+        };
+
+        const onSelect = (key) => {
+          if (!current || mustListen) return;
+          setSelected(key);
+          const correct = key === current.correct;
+          setIsCorrect(correct);
+          if (correct) {
+            setScore(s => s + 1);
+          } else {
+            setMustListen(true);
+            speak(current.explainSpeak, usVoice, 0.95, () => {
+              setMustListen(false);
+            });
+          }
+        };
+
+        const next = () => {
+          if (mustListen) return;
+          const nextIdx = idx + 1;
+          if (nextIdx < questions.length) {
+            setIdx(nextIdx);
+            setSelected(null);
+            setIsCorrect(null);
+            setStage(questions[nextIdx].stage);
+            setTimeout(() => { const q = questions[nextIdx]; if (q && q.speakText) speak(q.speakText, usVoice); }, 100);
+          }
+        };
+
+        const retry = () => {
+          if (!current) return;
+          if (mustListen) return;
+          setSelected(null);
+          setIsCorrect(null);
+          if (current.speakText) speak(current.speakText, usVoice);
+        };
+
+        const finished = started && idx >= questions.length - 1 && isCorrect !== null;
+
+        return (
+          <div className="min-h-screen bg-gradient-to-b from-indigo-50 to-white text-gray-900 p-4 md:p-8">
+            <div className="max-w-4xl mx-auto">
+              <header className="flex items-center justify-between gap-4 mb-6">
+                <h1 className="text-2xl md:text-3xl font-bold">3학년 맞춤 파닉스 퀴즈</h1>
+                <div className="text-sm text-gray-500">미국식 발음 음성 지원</div>
+              </header>
+
+              {!started ? (
+                <section className="bg-white rounded-2xl shadow p-5 md:p-6 space-y-5">
+                  <h2 className="text-xl font-semibold">학습 설정</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="flex flex-col gap-2">
+                      <label className="text-sm text-gray-600">수준(Level)</label>
+                      <div className="flex gap-2">
+                        {[1,2,3].map(l => (
+                          <button
+                            key={l}
+                            onClick={() => setLevel(l)}
+                            className={"px-4 py-2 rounded-xl border " + (level===l? 'bg-indigo-600 text-white border-indigo-600':'bg-white hover:bg-indigo-50')}
+                          >
+                            L{l}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-xs text-gray-500 leading-5">
+                        L1: 알파벳 음가·대소문자 ⟂ L2: 낱말 첫소리·같은 소리 ⟂ L3: CVC 철자·빈칸
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      <label className="text-sm text-gray-600">문제 수 (5~25)</label>
+                      <input type="range" min={5} max={25} step={1} value={totalQ} onChange={e=>setTotalQ(parseInt(e.target.value))} />
+                      <div className="text-sm">{totalQ}문제 · 5개 단계(Stage)에 고르게 분배</div>
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      <label className="text-sm text-gray-600">음성 상태</label>
+                      <div className="text-xs text-gray-700">
+                        {usVoice ? ("음성: " + usVoice.name + " (" + usVoice.lang + ")") : '브라우저 TTS 로딩 중…'}
+                      </div>
+                      <button onClick={()=>speak('American English voice check.', usVoice)} className="text-sm px-3 py-2 border rounded-xl hover:bg-gray-50 w-fit">음성 테스트</button>
+                    </div>
+                  </div>
+
+                  <button onClick={start} className="w-full md:w-auto px-6 py-3 rounded-2xl bg-indigo-600 text-white font-semibold shadow hover:bg-indigo-700">시작하기</button>
+                </section>
+              ) : (
+                <section className="bg-white rounded-2xl shadow p-5 md:p-6">
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="text-sm text-gray-600">Level {level} · Stage {(current && current.stage) || stage} / 5</div>
+                    <div className="text-sm text-gray-600">점수 {score} / {questions.length}</div>
+                  </div>
+
+                  {current && (
+                    <div className="space-y-4">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-lg md:text-xl font-semibold">{current.prompt}</h2>
+                        <button onClick={playPrompt} className="px-3 py-1.5 text-sm rounded-lg border hover:bg-indigo-50">🔊 듣기</button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                        {current.options.map(opt => (
+                          <button
+                            key={opt.key}
+                            onClick={() => onSelect(opt.key)}
+                            disabled={mustListen}
+                            className={"w-full min-h-[56px] px-4 py-4 rounded-2xl border text-base md:text-lg font-semibold transition " +
+                              (selected===opt.key && isCorrect===true ? 'bg-green-50 border-green-400' :
+                               selected===opt.key && isCorrect===false ? 'bg-red-50 border-red-400' :
+                               'bg-white active:bg-indigo-50')
+                            }
+                          >{opt.label}</button>
+                        ))}
+                      </div>
+
+                      {isCorrect === true && (
+                        <div className="p-4 rounded-xl bg-green-50 border border-green-200 text-green-800 font-semibold">정답입니다</div>
+                      )}
+
+                      {isCorrect === false && (
+                        <div className="space-y-3">
+                          <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800">
+                            <div className="font-semibold mb-1">아쉬워요!</div>
+                            <div className="text-sm text-gray-800">{current.explainKorean}</div>
+                            <div className="text-xs text-gray-600 mt-1">오답 설명을 끝까지 들으면 다음으로 갈 수 있어요.</div>
+                          </div>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <button onClick={retry} disabled={mustListen} className={"w-full sm:w-auto px-4 py-3 rounded-xl border " + (mustListen ? 'opacity-50 cursor-not-allowed' : 'hover:bg-gray-50')}>다시 시도</button>
+                            <button
+                              onClick={next}
+                              disabled={mustListen}
+                              className={"w-full sm:w-auto px-4 py-3 rounded-xl " + (mustListen ? 'bg-gray-200 text-gray-500' : 'bg-indigo-600 text-white hover:bg-indigo-700')}
+                            >다음</button>
+                          </div>
+                        </div>
+                      )}
+
+                      {isCorrect === true && (
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <button onClick={next} className="w-full sm:w-auto px-4 py-3 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700">다음</button>
+                        </div>
+                      )}
+
+                      {isCorrect === null && (
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <button onClick={playPrompt} className="w-full sm:w-auto px-4 py-3 rounded-xl border hover:bg-gray-50">문제 다시 듣기</button>
+                        </div>
+                      )}
+
+                      {finished && (
+                        <div className="mt-4 p-4 rounded-2xl bg-amber-50 border border-amber-200">
+                          <div className="text-lg font-bold mb-1">수고했어요! 학습 완료 🎉</div>
+                          <div className="text-sm text-gray-700">최종 점수: {score} / {questions.length}</div>
+                          <div className="mt-3 flex flex-col sm:flex-row gap-2">
+                            <button onClick={start} className="w-full sm:w-auto px-4 py-3 rounded-xl border hover:bg-gray-50">다시 시작</button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              <footer className="mt-6 text-xs text-gray-500 leading-5">
+                • 본 앱은 브라우저의 Web Speech API를 사용합니다. 일부 기기에서는 영어(미국) 음성 선택이 자동으로 되지 않을 수 있습니다.
+              </footer>
+            </div>
+          </div>
+        );
+      }
+
+      const root = ReactDOM.createRoot(document.getElementById('root'));
+      root.render(<App />);
+    </script>
+  </body>
+</html>
